@@ -9,9 +9,12 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
-    "play": "node scripts/launch.mjs"
+    "play": "node scripts/launch.mjs",
+    "coverage:report": "vitest run --coverage.enabled=true --coverage.provider=istanbul --coverage.include=src/{art,audio,game,main}.ts --coverage.reporter=text"
   },
   "devDependencies": {
+    "@vitest/coverage-istanbul": "5.1.0",
+    "jsdom": "29.1.1",
     "prettier": "^3.9.10",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
