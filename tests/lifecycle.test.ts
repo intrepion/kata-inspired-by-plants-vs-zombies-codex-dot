@@ -3,6 +3,7 @@ import {
   createGame,
   place,
   collect,
+  salvage,
   upgrade,
   startWave,
   step,
@@ -137,4 +138,65 @@ test("array-shaped save kinds are rejected rather than coerced", () => {
   const snapshot = JSON.parse(encode(g));
   snapshot.keepers[0].kind = ["wick"];
   expect(decode(JSON.stringify(snapshot))).toBe(null);
+});
+
+test("paused or missing salvage and collection commands leave the state intact", () => {
+  const g = createGame();
+  expect(place(g, "wick", 0, 0)).toBe(true);
+  for (let i = 0; i < 141; i++) step(g, 0.05);
+  const { id: keeper } = g.keepers[0];
+  const { id: mote } = g.motes[0];
+  const initial = encode(g);
+  expect(salvage(g, -1)).toBe(false);
+  expect(encode(g)).toBe(initial);
+  g.paused = true;
+  const paused = encode(g);
+  expect(salvage(g, keeper)).toBe(false);
+  expect(collect(g, mote)).toBe(false);
+  expect(encode(g)).toBe(paused);
+});
+
+test("a blocking keeper stops a spirit until its health runs out", () => {
+  const g = createGame();
+  expect(place(g, "anchor", 1, 4)).toBe(true);
+  startWave(g);
+  const k = g.keepers[0];
+  const e = { id: g.nextId++, kind: "drifter" as const, row: 1, x: 4.2, hp: 1, slow: 0 };
+  g.enemies = [e];
+  k.hp = 1;
+  step(g, 0.05);
+  expect(e.x).toBe(4.2);
+  expect(k.hp).toBeLessThan(1);
+  for (let i = 0; i < 30 && g.keepers.length; i++) step(g, 0.05);
+  expect(g.keepers).toEqual([]);
+  step(g, 0.05);
+  expect(e.x).toBeLessThan(4.2);
+});
+
+test("out-of-range rows, timers and inconsistent defeat do not restore", () => {
+  const g = createGame();
+  place(g, "wick", 0, 0);
+  startWave(g);
+  g.enemies = [{ id: g.nextId++, kind: "drifter", row: 2, x: 4, hp: 1, slow: 0 }];
+  g.motes = [{ id: g.nextId++, value: 25, row: 2, col: 2, life: 2 }];
+  expect(decode(encode(g))).not.toBeNull();
+  for (const mutate of [
+    (x: typeof g) => { x.keepers[0].row = 5; },
+    (x: typeof g) => { x.enemies[0].slow = -1; },
+    (x: typeof g) => { x.motes[0].life = -1; },
+    (x: typeof g) => { x.schedule[0].at = -1; },
+    (x: typeof g) => { x.phase = "lost"; x.breaches = 2; },
+  ]) {
+    const invalid = structuredClone(g);
+    mutate(invalid);
+    expect(decode(encode(invalid))).toBeNull();
+  }
+});
+
+test("a saved procession must be ordered by arrival time", () => {
+  const g = createGame();
+  startWave(g);
+  expect(g.schedule[0].at).toBeLessThan(g.schedule[1].at);
+  [g.schedule[0], g.schedule[1]] = [g.schedule[1], g.schedule[0]];
+  expect(decode(encode(g))).toBeNull();
 });
