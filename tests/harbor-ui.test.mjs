@@ -34,7 +34,7 @@ async function openHarbor({ saved, storageDenied = false } = {}) {
   let frame,
     now = 100;
   vi.spyOn(performance, "now").mockImplementation(() => now);
-  const audio = { resume: vi.fn(), start: vi.fn(), stop: vi.fn() };
+  const audio = { resume: vi.fn(), start: vi.fn(), stop: vi.fn(), frequency: vi.fn() };
   const level = () => ({
     setValueAtTime() {},
     exponentialRampToValueAtTime() {},
@@ -44,7 +44,7 @@ async function openHarbor({ saved, storageDenied = false } = {}) {
     resume = audio.resume;
     createOscillator() {
       return {
-        frequency: level(),
+        frequency: { ...level(), setValueAtTime: audio.frequency },
         connect() {},
         start: audio.start,
         stop: audio.stop,
@@ -86,13 +86,13 @@ async function openHarbor({ saved, storageDenied = false } = {}) {
         }),
       );
     },
-    ticks(n) {
-      for (let i = 0; i < n; i++) frame((now += 125));
+    ticks(n, milliseconds = 125) {
+      for (let i = 0; i < n; i++) frame((now += milliseconds));
     },
-    hide() {
+    hide(hidden = true) {
       Object.defineProperty(document, "hidden", {
         configurable: true,
-        value: true,
+        value: hidden,
       });
       document.dispatchEvent(new window.Event("visibilitychange"));
     },
@@ -254,4 +254,79 @@ test("battle redraw shows live spirits and defeat offers a fresh retry", async (
   expect(h.text("#phase")).toBe("Harbor breached");
   h.click("#retry");
   expect(h.state()).toMatchObject({ phase: "prep", breaches: 0 });
+});
+
+
+test("blocked and unaffordable field actions preserve light and show a reason", async () => {
+  const g = createGame();
+  place(g, "wick", 0, 0);
+  g.light = 0;
+  g.motes.push({ id: g.nextId++, row: 0, col: 2, value: 25, life: 5 });
+  const h = await openHarbor({ saved: encode(g) });
+  // Decorative containers can receive clicks without selecting or spending.
+  for (const id of ["#cards", "#tiles", "#inspector", "#overlay", "#motes"]) h.click(id);
+  h.click(".mote");
+  expect(h.state().light).toBe(0);
+  h.click("#resume");
+  h.click('[data-kind="bell"]');
+  h.click(tile(0, 1));
+  expect(h.text("#notice")).toMatch(/not enough light/i);
+  h.click(tile(0, 0));
+  expect(h.get('[data-action="upgrade"]').disabled).toBe(true);
+  // Exercise the controller guard even when a stale event reaches a disabled control.
+  h.get('[data-action="upgrade"]').dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  expect(h.text("#notice")).toMatch(/cannot update/i);
+  expect(h.state().keepers[0].tier).toBe(1);
+  h.click("#pause");
+  expect(h.get('[data-action="salvage"]').disabled).toBe(true);
+  expect(h.state().light).toBe(0);
+  h.click("#resume");
+  h.hide(false);
+  h.ticks(2, 30);
+  expect(h.state().paused).toBe(false);
+  h.click("#start");
+  const battle = h.state();
+  h.get("#start").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  expect(h.state()).toEqual(battle);
+});
+
+test("named spirit artwork, bell trails and default audio read back correctly", async () => {
+  const g = createGame(2);
+  place(g, "bell", 0, 0);
+  startWave(g);
+  g.wave = 2;
+  g.keepers[0].timer = 1.1;
+  for (const [row, kind] of ["shell", "runner", "admiral"].entries())
+    g.enemies.push({ id: g.nextId++, row, kind, x: 3, hp: 40, slow: 0 });
+  const h = await openHarbor({ saved: encode(g) });
+  expect(h.text("#wave")).toBe("Procession 3 / 3");
+  expect(h.get('.spirit.shell path[fill="#697c80"]')).not.toBeNull();
+  expect(h.get('.spirit.runner path[fill="#807397"]')).not.toBeNull();
+  expect(h.get('.spirit.admiral path[fill="#f5cc88"]')).not.toBeNull();
+  h.click("#sound");
+  const { tone } = await import("../src/audio");
+  tone();
+  expect(h.audio.frequency).toHaveBeenLastCalledWith(660, 0);
+  h.click("#resume");
+  h.ticks(1);
+  expect(h.get(".shot:not(.ice)")).not.toBeNull();
+  h.hide(true);
+  expect(h.state().paused).toBe(true);
+});
+
+test("visiting the guide after defeat does not re-open an active tide", async () => {
+  const g = { ...createGame(), phase: "lost", breaches: 3 };
+  const h = await openHarbor({ saved: encode(g) });
+  h.click("#help");
+  expect(h.get("#guide").open).toBe(true);
+  h.click("#close-help");
+  h.get("#pause").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+  h.hide();
+  expect(h.state()).toMatchObject({ phase: "lost", paused: false });
+});
+
+test("final harbor preparation announces the Admiral in the forecast", async () => {
+  const g = { ...createGame(2), wave: 2 };
+  const h = await openHarbor({ saved: encode(g) });
+  expect(h.text("#forecast")).toMatch(/ARMOR.*ADMIRAL/i);
 });
